@@ -1,0 +1,7 @@
+# Bỏ qua thư mục node_modules
+node_modules/
+backend-node/frontend/node_modules
+# Bỏ qua file log
+*.log
+
+
