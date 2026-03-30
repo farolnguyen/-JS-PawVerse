@@ -157,6 +157,46 @@ export async function findBrandByName(tenBrand) {
   return Brand.findOne({ tenBrand }).lean();
 }
 
+/**
+ * Validates import rows against DB (category / brand must exist, names trimmed).
+ * Mutates each row: valid, errors, normalized tenProduct/danhMuc/thuongHieu.
+ */
+export async function validateProductImportRows(rows) {
+  let valid = 0;
+  let invalid = 0;
+  for (const row of rows) {
+    const errs = [];
+    const ten = String(row.tenProduct ?? '').trim();
+    const dm = String(row.danhMuc ?? '').trim();
+    const th = String(row.thuongHieu ?? '').trim();
+    row.tenProduct = ten;
+    row.danhMuc = dm;
+    row.thuongHieu = th;
+    if (!ten) errs.push('Thiếu tên sản phẩm');
+    if (!dm) errs.push('Thiếu danh mục');
+    if (!th) errs.push('Thiếu thương hiệu');
+    if (errs.length) {
+      row.valid = false;
+      row.errors = errs;
+      invalid += 1;
+      continue;
+    }
+    const [cat, br] = await Promise.all([findCategoryByName(dm), findBrandByName(th)]);
+    if (!cat) errs.push(`Không tìm thấy danh mục "${dm}" trong hệ thống`);
+    if (!br) errs.push(`Không tìm thấy thương hiệu "${th}" trong hệ thống`);
+    if (!cat || !br) {
+      row.valid = false;
+      row.errors = errs;
+      invalid += 1;
+    } else {
+      row.valid = true;
+      row.errors = [];
+      valid += 1;
+    }
+  }
+  return { validRows: valid, invalidRows: invalid };
+}
+
 export async function deleteBrand(id) {
   const n = await Product.countDocuments({ brandId: id });
   if (n > 0) throw new Error('Không thể xóa brand đang có sản phẩm');

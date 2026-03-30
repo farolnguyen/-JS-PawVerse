@@ -66,6 +66,23 @@ export async function getExportColumns() {
   };
 }
 
+/** Readable string from Excel cell (trimmed); handles number, shared string, formula result. */
+export function cellString(cell) {
+  if (!cell || cell.value == null) return '';
+  const v = cell.value;
+  if (typeof v === 'number' && !Number.isNaN(v)) return String(v).trim();
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'object') {
+    if (v.result != null) return String(v.result).trim();
+    if (v.text != null) return String(v.text).trim();
+    if (Array.isArray(v.richText)) {
+      return v.richText.map((p) => p.text || '').join('').trim();
+    }
+  }
+  const t = cell.text;
+  return t != null ? String(t).trim() : '';
+}
+
 export async function generateImportTemplate() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Products');
@@ -83,25 +100,60 @@ export async function generateImportTemplate() {
   return Buffer.from(buf);
 }
 
+function cellNumber(cell) {
+  const v = cell?.value;
+  if (v == null) return 0;
+  if (typeof v === 'number' && !Number.isNaN(v)) return v;
+  if (typeof v === 'object' && v.result != null) {
+    const n = Number(v.result);
+    return Number.isNaN(n) ? 0 : n;
+  }
+  const raw = String(v).replace(/,/g, '').trim();
+  const n = Number(raw);
+  return Number.isNaN(n) ? 0 : n;
+}
+
+function cellNumberOrNull(cell) {
+  const v = cell?.value;
+  if (v == null || v === '') return null;
+  if (typeof v === 'number' && !Number.isNaN(v)) return v;
+  if (typeof v === 'object' && v.result != null) {
+    const n = Number(v.result);
+    return Number.isNaN(n) ? null : n;
+  }
+  const raw = String(v).replace(/,/g, '').trim();
+  const n = Number(raw);
+  return Number.isNaN(n) ? null : n;
+}
+
 export async function parseImportPreview(filePath) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(filePath);
   const ws = wb.worksheets[0];
   const rows = [];
-  let valid = 0;
-  let invalid = 0;
+  if (!ws) {
+    return {
+      totalRows: 0,
+      validRows: 0,
+      invalidRows: 0,
+      newProducts: 0,
+      existingProducts: 0,
+      rows: [],
+      globalErrors: ['File Excel không có sheet dữ liệu.'],
+    };
+  }
   ws.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return;
     const r = {
       rowNumber: rowNumber - 1,
-      tenProduct: row.getCell(1).text,
-      moTa: row.getCell(2).text,
-      danhMuc: row.getCell(3).text,
-      thuongHieu: row.getCell(4).text,
-      giaBan: Number(row.getCell(5).value) || 0,
-      giaGoc: Number(row.getCell(6).value) || null,
-      soLuongTonKho: Number(row.getCell(7).value) || 0,
-      imageUrls: String(row.getCell(8).text || '')
+      tenProduct: cellString(row.getCell(1)),
+      moTa: cellString(row.getCell(2)),
+      danhMuc: cellString(row.getCell(3)),
+      thuongHieu: cellString(row.getCell(4)),
+      giaBan: cellNumber(row.getCell(5)),
+      giaGoc: cellNumberOrNull(row.getCell(6)),
+      soLuongTonKho: cellNumber(row.getCell(7)),
+      imageUrls: cellString(row.getCell(8))
         .split(';')
         .map((s) => s.trim())
         .filter(Boolean),
@@ -110,23 +162,13 @@ export async function parseImportPreview(filePath) {
       existingProductName: null,
       existingStock: null,
       action: 'CREATE',
-      valid: true,
+      valid: false,
       errors: [],
     };
-    if (!r.tenProduct) {
-      r.valid = false;
-      r.errors.push('Thiếu tên');
-    }
-    if (r.valid) valid += 1;
-    else invalid += 1;
     rows.push(r);
   });
   return {
     totalRows: rows.length,
-    validRows: valid,
-    invalidRows: invalid,
-    newProducts: valid,
-    existingProducts: 0,
     rows,
     globalErrors: [],
   };

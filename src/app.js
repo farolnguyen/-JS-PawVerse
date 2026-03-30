@@ -67,6 +67,14 @@ function bad(res, e) {
   return res.status(400).json(fail(e.message));
 }
 
+app.get('/', (_req, res) => {
+  res.json({
+    name: 'PawVerse API',
+    health: '/health',
+    hint: 'Đây là backend REST; frontend thường chạy riêng (vd. Vite :5173).',
+  });
+});
+
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
 app.get('/api/auth/test', (_req, res) => res.send('Auth API is working!'));
@@ -480,7 +488,27 @@ app.post(
   asyncHandler(async (req, res) => {
     if (!req.file) return res.status(400).json(fail('File required'));
     const data = await excelService.parseImportPreview(req.file.path);
-    return res.json(ok(data));
+    if (data.globalErrors?.length) {
+      return res.json(
+        ok({
+          ...data,
+          validRows: 0,
+          invalidRows: 0,
+          newProducts: 0,
+          existingProducts: 0,
+        })
+      );
+    }
+    const stats = await catalogService.validateProductImportRows(data.rows);
+    return res.json(
+      ok({
+        ...data,
+        validRows: stats.validRows,
+        invalidRows: stats.invalidRows,
+        newProducts: stats.validRows,
+        existingProducts: 0,
+      })
+    );
   })
 );
 
@@ -495,6 +523,14 @@ app.post(
     if (preview.globalErrors?.length) {
       return res.status(400).json(fail(preview.globalErrors.join('; ')));
     }
+    const stats = await catalogService.validateProductImportRows(preview.rows);
+    if (stats.validRows === 0) {
+      const detail =
+        preview.totalRows === 0
+          ? 'File không có dòng dữ liệu.'
+          : 'Không có dòng nào hợp lệ. Tên danh mục và thương hiệu phải trùng khớp với dữ liệu trong hệ thống (xem bảng preview).';
+      return res.status(400).json(fail(detail));
+    }
     let created = 0;
     for (const row of preview.rows) {
       if (!row.valid || !row.tenProduct) continue;
@@ -502,7 +538,11 @@ app.post(
         catalogService.findCategoryByName(row.danhMuc),
         catalogService.findBrandByName(row.thuongHieu),
       ]);
-      if (!cat || !br) continue;
+      if (!cat || !br) {
+        return res
+          .status(400)
+          .json(fail('Một hoặc nhiều dòng không còn khớp danh mục/thương hiệu. Vui lòng xem trước và import lại.'));
+      }
       await productService.createProduct({
         tenProduct: row.tenProduct,
         moTa: row.moTa || '-',
@@ -516,8 +556,22 @@ app.post(
       });
       created += 1;
     }
+    if (created === 0) {
+      return res.status(400).json(fail('Không tạo được sản phẩm nào. Kiểm tra dữ liệu hoặc thử lại.'));
+    }
     const msg = `Import thành công: ${created} sản phẩm mới, 0 sản phẩm cập nhật`;
-    return res.json(ok({ ...preview, newProducts: created, existingProducts: 0 }, msg));
+    return res.json(
+      ok(
+        {
+          ...preview,
+          validRows: stats.validRows,
+          invalidRows: stats.invalidRows,
+          newProducts: created,
+          existingProducts: 0,
+        },
+        msg
+      )
+    );
   })
 );
 

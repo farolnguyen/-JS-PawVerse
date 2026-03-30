@@ -82,12 +82,16 @@ export default function ExcelImportModal({ isOpen, onClose, onImportSuccess }) {
     setLoading(true);
     try {
       const result = await adminService.confirmImportExcel(file);
+      const added = result.data?.newProducts ?? 0;
       setImportResult(result);
-      setStep(STEPS.DONE);
-      if (result.message) {
-        toast.success(result.message);
+      if (added > 0) {
+        setStep(STEPS.DONE);
+        if (result.message) toast.success(result.message);
+        onImportSuccess?.();
+      } else {
+        toast.error(result.message || 'Không có sản phẩm nào được thêm.');
+        setStep(STEPS.PREVIEW);
       }
-      onImportSuccess?.();
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Lỗi import sản phẩm');
       setStep(STEPS.PREVIEW);
